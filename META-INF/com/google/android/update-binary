@@ -1,0 +1,41 @@
+#!/sbin/sh
+#
+# ========================================================================================
+#           Adreno Driver Module Installer (update-binary)
+# ========================================================================================
+
+umask 022; set -eu
+OUTFD="${2:-}"; ZIPFILE="${3:-}"; NVBASE=/data/adb
+TMPDIR="/dev/tmp/adreno_driver_tmp.$$"
+LOGFILE="/data/local/tmp/adreno_driver_install.log"; : >"$LOGFILE"
+ui_print() { [ -n "${OUTFD}" ] && [ -e "/proc/self/fd/$OUTFD" ] && { printf "ui_print %s\n" "$1" >&"$OUTFD"; printf "ui_print\n" >&"$OUTFD"; }; echo "$1" | tee -a "$LOGFILE"; }
+cleanup() { rm -rf "$TMPDIR" 2>/dev/null || true; }; trap cleanup EXIT INT TERM
+
+ui_print "*********************************"; ui_print "  Adreno Driver Installer"; ui_print "*********************************"
+ui_print "- Preparing installation environment..."
+rm -rf "$TMPDIR"; mkdir -p "$TMPDIR"
+
+if [ -f "$NVBASE/magisk/util_functions.sh" ]; then . "$NVBASE/magisk/util_functions.sh"; else api_level_arch_detect() { API=$(getprop ro.build.version.sdk); ARCH=$(getprop ro.product.cpu.abi | cut -c-3); [ "$ARCH" = "aar" ] && ARCH=arm64; IS64BIT=true; }; fi
+api_level_arch_detect
+
+ui_print "- Extracting module files to staging area: $TMPDIR"
+unzip -o -q "$ZIPFILE" -x "META-INF/*" -d "$TMPDIR"
+
+if [ ! -f "$TMPDIR/customize.sh" ] || [ ! -f "$TMPDIR/module.prop" ]; then ui_print "! Essential module files (customize.sh/module.prop) missing. Aborting."; exit 1; fi
+
+MODID=$(grep_prop id "$TMPDIR/module.prop"); [ -n "$MODID" ] || { ui_print "! module.prop missing 'id' field. Aborting."; exit 1; }
+MODPATH="$NVBASE/modules/$MODID"; mkdir -p "$MODPATH"
+. "$TMPDIR/customize.sh"
+
+if [ "$(type -t on_install || true)" = "function" ]; then ui_print " "; ui_print "- Running on_install() function..."; on_install 2>&1 | while IFS= read -r line; do ui_print "  $line"; done; fi
+
+ui_print "- Finalizing module structure"
+cp -af "$TMPDIR/module.prop" "$MODPATH/module.prop"
+[ -f "$TMPDIR/post-fs-data.sh" ] && cp -af "$TMPDIR/post-fs-data.sh" "$MODPATH/post-fs-data.sh"
+[ -f "$TMPDIR/uninstall.sh" ] && cp -af "$TMPDIR/uninstall.sh" "$MODPATH/uninstall.sh"
+
+if [ "$(type -t set_permissions || true)" = "function" ]; then ui_print " "; ui_print "- Running set_permissions() function..."; set_permissions 2>&1 | while IFS= read -r line; do ui_print "  $line"; done; fi
+
+rm -f "$MODPATH/disable" "$MODPATH/remove" 2>/dev/null || true; : > "$MODPATH/update"
+ui_print " "; ui_print "*********************************"; ui_print "  Installation Successful!"; ui_print "*********************************"
+exit 0

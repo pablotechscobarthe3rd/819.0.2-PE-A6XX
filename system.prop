@@ -1,0 +1,2 @@
+# Zygote HC Fix
+ro.zygote.disable_gl_preload=1
